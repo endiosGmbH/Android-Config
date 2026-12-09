@@ -38,9 +38,10 @@
  *     Gradle-managed device `ciDevice`, publishes the JUnit results and archives the
  *     flow JSON and screenshots as `hub/<folder>/flows/**` (resources/eo-ui-flows-collect.sh).
  *     Widgetizer reads them from the `develop` branch job's last completed build.
- *   - It runs on PRs that change more than docs, and on every `develop` build.
- *   - The `develop` branch job also builds every night (cron), so a Foundation or
+ *   - It runs only on `develop` builds, never on PRs: after each merge, and every night (cron),
+ *     so a Foundation or
  *     Android-Config change that reaches widgets through version.gradle shows up next morning.
+ *     PRs into develop, release and master keep their current duration.
  *   - Non-blocking for now: a failing flow turns the stage red, the build result stays.
  *
  * Branch builds (no PR, e.g. the nightly `develop` build) skip the secret scan, ktlint
@@ -65,10 +66,11 @@ def call(Map config = [:]) {
         uiFlows      : [:],
     ] + config
 
-    boolean hasUiFlows = cfg.uiFlows as boolean
+    // UI flows run only in the base branch's own job (after a merge and nightly), never on PRs.
+    boolean runsUiFlows = cfg.uiFlows && !env.CHANGE_ID && env.BRANCH_NAME == cfg.baseBranch
     // Each test module gets up to 40 minutes on the device.
-    int timeoutMinutes = 45 + (hasUiFlows ? 40 * cfg.uiFlows.size() : 0)
-    String nightly = hasUiFlows && env.BRANCH_NAME == cfg.baseBranch ? 'H H(0-5) * * *' : ''
+    int timeoutMinutes = 45 + (runsUiFlows ? 40 * cfg.uiFlows.size() : 0)
+    String nightly = runsUiFlows ? 'H H(0-5) * * *' : ''
 
     pipeline {
         agent { label cfg.agentLabel }
@@ -114,7 +116,6 @@ EOF
                         if (!env.CHANGE_ID) {
                             echo "Branch build of ${env.BRANCH_NAME}: no PR, so the secret scan, ktlint and detekt are skipped."
                             env.KOTLIN_CHANGESET = ''
-                            env.UI_FLOWS_RELEVANT = 'true'
                             return
                         }
 
@@ -148,13 +149,6 @@ EOF
                             ).trim()
                         }
                         echo "Kotlin changeset:\n${env.KOTLIN_CHANGESET ?: '(none)'}"
-
-                        // UI flows run when the PR changes anything besides docs.
-                        String changed = hasRef ? sh(
-                            returnStdout: true,
-                            script: "git diff --name-only ${targetRef}...HEAD || true"
-                        ).trim() : 'unknown'
-                        env.UI_FLOWS_RELEVANT = onlyDocChanges(changed) ? 'false' : 'true'
                     }
                 }
             }
@@ -253,7 +247,7 @@ EOF
             }
 
             stage('UI flows') {
-                when { expression { hasUiFlows && env.UI_FLOWS_RELEVANT == 'true' } }
+                when { expression { runsUiFlows } }
                 steps {
                     githubStatusWrap('ci/jenkins: ui-flows') {
                         // Non-blocking for now: the stage goes red, the build result stays.
@@ -318,15 +312,6 @@ void runUiFlows(Map modules) {
 @NonCPS
 static List<String> sortedKeys(Map map) {
     return map.keySet().collect { it.toString() }.sort()
-}
-
-/** True when every changed path is documentation, so the UI flows can't change. */
-@NonCPS
-static boolean onlyDocChanges(String changed) {
-    List<String> paths = (changed ?: '').readLines().findAll { it.trim() }
-    return paths && paths.every { String p ->
-        p ==~ /(?i).*\.md/ || p.startsWith('docs/') || p.startsWith('.github/') || p.startsWith('.ai/')
-    }
 }
 
 /**
