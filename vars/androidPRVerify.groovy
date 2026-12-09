@@ -249,9 +249,10 @@ EOF
             stage('UI flows') {
                 when { expression { runsUiFlows } }
                 steps {
-                    githubStatusWrap('ci/jenkins: ui-flows') {
-                        // Non-blocking for now: the stage goes red, the build result stays.
-                        catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE', catchInterruptions: false) {
+                    // Non-blocking for now: the stage and the check go red, the build result stays.
+                    // catchError wraps the check, so the check still sees the failure.
+                    catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE', catchInterruptions: false) {
+                        githubStatusWrap('ci/jenkins: ui-flows') {
                             script {
                                 runUiFlows(cfg.uiFlows as Map)
                             }
@@ -289,11 +290,19 @@ void runUiFlows(Map modules) {
         String output = "${module}/build/outputs/managed_device_android_test_additional_output/debug/ciDevice"
         stage(folder) {
             int rc = 1
-            timeout(time: 40, unit: 'MINUTES') {
-                rc = sh(returnStatus: true, script: """
-                  ./gradlew --stacktrace ':${module}:ciDeviceDebugAndroidTest' \\
-                    -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect
-                """)
+            try {
+                timeout(time: 40, unit: 'MINUTES') {
+                    rc = sh(returnStatus: true, script: """
+                      ./gradlew --stacktrace ':${module}:ciDeviceDebugAndroidTest' \\
+                        -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect
+                    """)
+                }
+            } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException e) {
+                // Only this module's time limit is caught. A user abort or the build timeout still stops the build.
+                if (!exceededTimeout(e)) {
+                    throw e
+                }
+                echo "UI flows: ${module} hit the 40-minute limit, continuing with the next module"
             }
             junit testResults: "${module}/build/outputs/androidTest-results/managedDevice/debug/ciDevice/*.xml",
                 allowEmptyResults: true, skipMarkingBuildUnstable: true
@@ -307,6 +316,12 @@ void runUiFlows(Map modules) {
     if (failed) {
         error("UI flows failed for: ${failed.join(', ')}")
     }
+}
+
+/** True when `e` comes from a `timeout` step that ran out, not from a user abort. */
+@NonCPS
+static boolean exceededTimeout(org.jenkinsci.plugins.workflow.steps.FlowInterruptedException e) {
+    return e.causes.any { it instanceof org.jenkinsci.plugins.workflow.steps.TimeoutStepExecution.ExceededTimeout }
 }
 
 @NonCPS

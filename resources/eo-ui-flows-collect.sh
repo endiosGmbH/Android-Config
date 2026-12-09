@@ -13,7 +13,10 @@ hub="$2"
 folder="$3"
 dest="$hub/$folder/flows"
 
-mkdir -p "$dest"
+# index.json is written with printf, so every name in it must be JSON-safe. Allow only plain file-name characters.
+safe() { [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "Unsafe name for index.json: $1" >&2; exit 1; }; }
+safe "$folder"
+
 shopt -s nullglob
 flows=("$out"/flows.*.json)
 pngs=("$out/$folder".state.*.png)
@@ -21,6 +24,8 @@ if [ ${#flows[@]} -eq 0 ]; then
     echo "No flows in $out"
     exit 1
 fi
+for f in "${flows[@]}"; do safe "$(basename "$f")"; done
+mkdir -p "$dest"
 cp "${flows[@]}" "$dest/"
 [ ${#pngs[@]} -gt 0 ] && cp "${pngs[@]}" "$dest/"
 [ -f "$out/settings.json" ] && cp "$out/settings.json" "$dest/"
