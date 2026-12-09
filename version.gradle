@@ -61,7 +61,7 @@ version.foundation = "5.46.5"
 // foundation - STABLE release version (used by release/* branches)
 version.foundation_release = "5.27.0-RC5"
 version.foundation_auth = "5.0.73"
-version.foundation_test_library = "5.1.0"
+version.foundation_test_library = "5.1.1"
 version.one_core_compose = "4.26.58"
 // google
 version.google_exoplayer = "2.17.1"
@@ -177,6 +177,7 @@ def foundation = [:]
 foundation.base = "de.endios.one.core:foundation:$version_foundation@aar"
 foundation.test_app = "de.endios.one.core:test-app:$version.foundation_test_library@aar"
 foundation.test_library = "de.endios.one.core:testlibrary:$version.foundation_test_library@aar"
+foundation.test_flows = "de.endios.one.core:testflows:$version.foundation_test_library@aar"
 foundation.compose = "de.endios.one.core:one-core-compose:$version_foundation@aar"
 foundation.auth = "de.endios.one.core:platform-auth:$version_auth@aar"
 foundation.main = "de.endios.one.core:platform-main:$version_foundation@aar"
