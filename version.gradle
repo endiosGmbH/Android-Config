@@ -15,7 +15,8 @@ version.androidx_constraint_layout = "2.1.4"
 version.androidx_arch_core = "2.1.0"
 version.androidx_core = "1.8.0"
 version.androidx_core_splashscreen = "1.2.0"
-version.androidx_espresso = "3.3.0"
+version.androidx_camera = "1.5.1"
+version.androidx_espresso = "3.6.1"
 version.androidx_navigation = "2.2.2"
 version.androidx_navigation3 = "1.0.0"
 version.androidx_navigation_plugin = "2.9.5"
@@ -24,9 +25,13 @@ version.androidx_lifecycle_extensions = "2.2.0"
 version.androidx_lifecycle_navigation3 = "2.10.0"
 version.androidx_recyclerview = "1.1.0"
 version.androidx_swipe_refresh_layout = "1.1.0"
-version.androidx_test = "1.3.0"
-version.androidx_test_junit = "1.1.3"
-version.androidx_test_uiautomator = "2.2.0"
+// Espresso 3.3 and runner 1.3 cannot inject touches on API 34 and newer.
+version.androidx_test = "1.6.1"
+version.androidx_test_junit = "1.2.1"
+version.androidx_test_orchestrator = "1.5.1"
+version.androidx_test_runner = "1.6.2"
+version.androidx_test_services = "1.5.0"
+version.androidx_test_uiautomator = "2.3.0"
 version.androidx_viewpager = "1.0.0"
 version.androidx_viewpager2 = "1.0.0"
 version.androidx_palette = "1.0.0"
@@ -52,7 +57,7 @@ version.firebase_crashlytics = "18.2.11"
 version.firebase_crashlytics_gradle = "2.9.0"
 version.firebase_messaging = "23.0.7"
 // foundation - LATEST development version
-version.foundation = "5.46.2"
+version.foundation = "5.46.9"
 // foundation - STABLE release version (used by release/* branches)
 version.foundation_release = "5.27.0-RC5"
 version.foundation_auth = "5.0.73"
@@ -231,6 +236,7 @@ dependency.lifecycle = lifecycle
 
 def lottie = [:]
 lottie.compose = "com.airbnb.android:lottie-compose:$version.lottie_compose"
+lottie.core = "com.airbnb.android:lottie:$version.lottie_compose"
 dependency.lottie = lottie
 
 def mockk = [:]
@@ -265,6 +271,10 @@ def permission = [:]
 permission.base = "com.github.permissions-dispatcher:permissionsdispatcher:$version.permission"
 permission.processor = "com.github.permissions-dispatcher:permissionsdispatcher-processor:$version.permission"
 dependency.permission = permission
+
+def camera = [:]
+camera.lifecycle = "androidx.camera:camera-lifecycle:$version.androidx_camera"
+dependency.camera = camera
 
 def play_services = [:]
 play_services.location = "com.google.android.gms:play-services-location:$version.play_services_location"
@@ -308,9 +318,13 @@ def ui_test = [:]
 ui_test.androidx_espresso_contrib = "androidx.test.espresso:espresso-contrib:$version.androidx_espresso"
 ui_test.androidx_espresso_core = "androidx.test.espresso:espresso-core:$version.androidx_espresso"
 ui_test.androidx_espresso_intents = "androidx.test.espresso:espresso-intents:$version.androidx_espresso"
-ui_test.androidx_test_orchestrator = "androidx.test:orchestrator:$version.androidx_test"
+ui_test.androidx_test_core = "androidx.test:core:$version.androidx_test"
+ui_test.androidx_test_orchestrator = "androidx.test:orchestrator:$version.androidx_test_orchestrator"
 ui_test.androidx_test_rules = "androidx.test:rules:$version.androidx_test"
-ui_test.androidx_test_runner = "androidx.test:runner:$version.androidx_test"
+ui_test.androidx_test_runner = "androidx.test:runner:$version.androidx_test_runner"
+// Test storage: screenshots written on the device are copied to build/outputs after the run.
+ui_test.androidx_test_services = "androidx.test.services:test-services:$version.androidx_test_services"
+ui_test.androidx_test_storage = "androidx.test.services:storage:$version.androidx_test_services"
 ui_test.androidx_test_junit = "androidx.test.ext:junit:$version.androidx_test_junit"
 ui_test.androidx_uiautomator = "androidx.test.uiautomator:uiautomator:$version.androidx_test_uiautomator"
 dependency.ui_test = ui_test
