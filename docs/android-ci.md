@@ -11,11 +11,12 @@ Android-Config (gradle scripts, `version.gradle`, `tooling/`) is ignored by the 
 
 ```
 vars/
-  androidPRVerify.groovy   # PR-verify pipeline (secret scan, ktlint, detekt, lint, unit tests)
+  androidPRVerify.groovy   # PR-verify pipeline (secret scan, ktlint, detekt, lint, unit tests, optional UI flows)
   githubStatusWrap.groovy  # per-check reporter via publishChecks (best-effort)
 resources/
   eo-secret-scan.sh        # secret scan: pinned gitleaks install + scan of what the PR adds
   eo-gitleaks.toml         # central gitleaks config and allowlist (repos cannot override it)
+  eo-ui-flows-collect.sh   # copies a test module's flows + screenshots into hub/<folder>/flows/
 test/secret-scan/run.sh    # local harness for the scan (not loaded by Jenkins)
 ```
 
@@ -61,6 +62,35 @@ Per-repo overrides (widgets/Foundation with different flavors):
 androidPRVerify(lintTask: 'lint', unitTestTask: 'testDebugUnitTest')
 ```
 
+## UI flows
+
+A widget opts in with one map: Gradle test module → folder in the Widgetizer testing hub.
+
+```groovy
+androidPRVerify(lintTask: 'lintDebug', unitTestTask: 'testDebugUnitTest',
+                uiFlows: ['oneWidgetWeather': 'weather'])
+```
+
+- The `UI flows` stage runs `:<module>:ciDeviceDebugAndroidTest` on the module's Gradle-managed
+  device `ciDevice` (defined in the widget's own `build.gradle`), publishes the JUnit results and
+  archives `hub/<folder>/flows/**`: the flow JSON, the screenshots and `index.json`.
+- **When:** on PRs that change more than docs, on every `develop` build, and every night on
+  `develop` (cron `H H(0-5) * * *`). The nightly catches Foundation and library bumps that reach
+  widgets through `version.gradle` without a widget change.
+- **Non-blocking for now:** a failing flow turns the stage red and the build result stays.
+- **Widgetizer** reads
+  `job/endios-android-pr-verify/job/<repo>/job/develop/lastCompletedBuild/artifact/hub/<folder>/flows/`.
+  Only the last 3 builds keep their artifacts.
+- **Branch builds** (no PR) skip the secret scan, ktlint and detekt, which check only what a PR adds.
+
+**Needs the `develop` job.** The org folder discovers PRs only, so there is no `develop` job to
+build or to schedule. On `endios-android-pr-verify` → *Configure* → *Behaviors*, add:
+
+- *Discover branches* → *Only branches that are not also filed as PRs*.
+- *Filter by name (with wildcards)* → Include `develop`.
+
+A merge to `develop` then builds that job once, and the nightly cron starts after its first build.
+
 ## Jenkins setup (one-time, infra)
 
 1. **Register the library** — *Manage Jenkins → System → Global Pipeline Libraries*:
@@ -80,7 +110,8 @@ For each repo (endiosOneApp done; widgets + Foundation to follow):
 3. **Create a Multibranch Pipeline job** pointed at `Jenkinsfile.prverify`. Branch-source
    **Behaviors — exactly one:**
    - ✅ *Discover pull requests from origin* → **"Merging the pull request with the current target branch revision"**
-   - ❌ **No** *Discover branches* (builds every branch push → duplicate/irrelevant builds)
+   - ❌ **No** *Discover branches*, except `develop` for the UI flows (see "UI flows"). Any other
+     branch builds on every push and duplicates the PR builds.
    - ❌ **No** *Discover pull requests from forks* (we take no external forks; its "head" strategy adds a `pr-head` status)
    - This yields a single status context: **`continuous-integration/jenkins/pr-merge`**.
 4. **Webhook** — repo → Settings → Webhooks: URL `https://bouncer.jenkins.endios.one/github-webhook/`,

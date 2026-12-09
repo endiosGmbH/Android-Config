@@ -28,7 +28,24 @@
  *     lintTask     : 'lintDevelopDebug',
  *     unitTestTask : 'testDevelopDebugUnitTest',
  *     agentLabel   : 'android',
+ *     uiFlows      : [:],
  *   )
+ *
+ * UI flows (optional). `uiFlows` maps each Gradle test module to its folder in the
+ * Widgetizer testing hub, e.g. `uiFlows: ['oneWidgetWeather': 'weather']`. When set:
+ *
+ *   - A `UI flows` stage runs `:<module>:ciDeviceDebugAndroidTest` on the module's
+ *     Gradle-managed device `ciDevice`, publishes the JUnit results and archives the
+ *     flow JSON and screenshots as `hub/<folder>/flows/**` (resources/eo-ui-flows-collect.sh).
+ *     Widgetizer reads them from the `develop` branch job's last completed build.
+ *   - It runs on PRs that change more than docs, and on every `develop` build.
+ *   - The `develop` branch job also builds every night (cron), so a Foundation or
+ *     Android-Config change that reaches widgets through version.gradle shows up next morning.
+ *   - Non-blocking for now: a failing flow turns the stage red, the build result stays.
+ *
+ * Branch builds (no PR, e.g. the nightly `develop` build) skip the secret scan, ktlint
+ * and detekt: those check only what a PR adds. Lint and unit tests still run.
+ * The org folder must discover the `develop` branch for this (docs/android-ci.md).
  *
  * Note: suppressing the native `continuous-integration/jenkins/pr-head` status
  * is a job-level trait (skip-notifications-trait plugin), configured on the
@@ -45,7 +62,13 @@ def call(Map config = [:]) {
         lintTask     : 'lintDevelopDebug',
         unitTestTask : 'testDevelopDebugUnitTest',
         agentLabel   : 'android',
+        uiFlows      : [:],
     ] + config
+
+    boolean hasUiFlows = cfg.uiFlows as boolean
+    // Each test module gets up to 40 minutes on the device.
+    int timeoutMinutes = 45 + (hasUiFlows ? 40 * cfg.uiFlows.size() : 0)
+    String nightly = hasUiFlows && env.BRANCH_NAME == cfg.baseBranch ? 'H H(0-5) * * *' : ''
 
     pipeline {
         agent { label cfg.agentLabel }
@@ -53,8 +76,13 @@ def call(Map config = [:]) {
         options {
             skipDefaultCheckout()
             disableConcurrentBuilds()
-            timeout(time: 45, unit: 'MINUTES')
-            buildDiscarder(logRotator(numToKeepStr: '30', daysToKeepStr: '30'))
+            timeout(time: timeoutMinutes, unit: 'MINUTES')
+            // Keep the artifacts of the last 3 builds only: the screenshots are a few MB per build.
+            buildDiscarder(logRotator(numToKeepStr: '30', daysToKeepStr: '30', artifactNumToKeepStr: '3'))
+        }
+
+        triggers {
+            cron(nightly)
         }
 
         environment {
@@ -83,6 +111,13 @@ EOF
                     }
 
                     script {
+                        if (!env.CHANGE_ID) {
+                            echo "Branch build of ${env.BRANCH_NAME}: no PR, so the secret scan, ktlint and detekt are skipped."
+                            env.KOTLIN_CHANGESET = ''
+                            env.UI_FLOWS_RELEVANT = 'true'
+                            return
+                        }
+
                         // Resolve the Kotlin changeset WITHOUT a network fetch — a raw `git fetch`
                         // in an sh step has no credentials (GIT_ASKPASS is scoped to `checkout scm`).
                         //
@@ -113,11 +148,19 @@ EOF
                             ).trim()
                         }
                         echo "Kotlin changeset:\n${env.KOTLIN_CHANGESET ?: '(none)'}"
+
+                        // UI flows run when the PR changes anything besides docs.
+                        String changed = hasRef ? sh(
+                            returnStdout: true,
+                            script: "git diff --name-only ${targetRef}...HEAD || true"
+                        ).trim() : 'unknown'
+                        env.UI_FLOWS_RELEVANT = onlyDocChanges(changed) ? 'false' : 'true'
                     }
                 }
             }
 
             stage('Secret scan') {
+                when { expression { env.CHANGE_ID != null } }
                 steps {
                     // Non-blocking: the stage goes red, the build result stays as it is.
                     catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE', catchInterruptions: false) {
@@ -150,6 +193,7 @@ EOF
             }
 
             stage('ktlint') {
+                when { expression { env.CHANGE_ID != null } }
                 steps {
                     githubStatusWrap('ci/jenkins: ktlint') {
                         script {
@@ -168,6 +212,7 @@ EOF
             }
 
             stage('detekt') {
+                when { expression { env.CHANGE_ID != null } }
                 steps {
                     githubStatusWrap('ci/jenkins: detekt') {
                         script {
@@ -206,17 +251,81 @@ EOF
                     }
                 }
             }
+
+            stage('UI flows') {
+                when { expression { hasUiFlows && env.UI_FLOWS_RELEVANT == 'true' } }
+                steps {
+                    githubStatusWrap('ci/jenkins: ui-flows') {
+                        // Non-blocking for now: the stage goes red, the build result stays.
+                        catchError(buildResult: 'SUCCESS', stageResult: 'FAILURE', catchInterruptions: false) {
+                            script {
+                                runUiFlows(cfg.uiFlows as Map)
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         post {
             always {
                 // Also drops the secret scan's info/attributes line if an aborted scan left it.
                 sh '''
-                    rm -rf local.properties ktlint detekt-cli-*.zip detekt-cli-*/ gitleaks gitleaks_*.tar.gz .eo-gitleaks.toml .eo-secret-scan.sh .eo-secret-scan.sha
+                    rm -rf hub .eo-ui-flows-collect.sh local.properties ktlint detekt-cli-*.zip detekt-cli-*/ gitleaks gitleaks_*.tar.gz .eo-gitleaks.toml .eo-secret-scan.sh .eo-secret-scan.sha
                     f=$(git rev-parse --git-path info/attributes 2>/dev/null) && [ -f "$f" ] && sed -i '' '/^[*] !diff$/d' "$f" || true
                 '''
             }
         }
+    }
+}
+
+/**
+ * Runs each UI test module on its Gradle-managed device `ciDevice` and archives the
+ * flows for the Widgetizer testing hub as `hub/<folder>/flows/**`. A failing module
+ * does not stop the next one; the step fails at the end if any module failed.
+ */
+void runUiFlows(Map modules) {
+    writeFile file: '.eo-ui-flows-collect.sh', text: libraryResource('eo-ui-flows-collect.sh')
+    sh 'rm -rf hub'
+    List<String> failed = []
+    // Iterate a sorted key list, not the map: CPS breaks Map.sort(Closure) and map iteration.
+    List<String> names = sortedKeys(modules)
+    for (String module : names) {
+        String folder = modules[module].toString()
+        String output = "${module}/build/outputs/managed_device_android_test_additional_output/debug/ciDevice"
+        stage(folder) {
+            int rc = 1
+            timeout(time: 40, unit: 'MINUTES') {
+                rc = sh(returnStatus: true, script: """
+                  ./gradlew --stacktrace ':${module}:ciDeviceDebugAndroidTest' \\
+                    -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect
+                """)
+            }
+            junit testResults: "${module}/build/outputs/androidTest-results/managedDevice/debug/ciDevice/*.xml",
+                allowEmptyResults: true, skipMarkingBuildUnstable: true
+            int collected = sh(returnStatus: true, script: "bash .eo-ui-flows-collect.sh '${output}' hub '${folder}'")
+            if (rc != 0 || collected != 0) {
+                failed << folder
+            }
+        }
+    }
+    archiveArtifacts artifacts: 'hub/**', allowEmptyArchive: true
+    if (failed) {
+        error("UI flows failed for: ${failed.join(', ')}")
+    }
+}
+
+@NonCPS
+static List<String> sortedKeys(Map map) {
+    return map.keySet().collect { it.toString() }.sort()
+}
+
+/** True when every changed path is documentation, so the UI flows can't change. */
+@NonCPS
+static boolean onlyDocChanges(String changed) {
+    List<String> paths = (changed ?: '').readLines().findAll { it.trim() }
+    return paths && paths.every { String p ->
+        p ==~ /(?i).*\.md/ || p.startsWith('docs/') || p.startsWith('.github/') || p.startsWith('.ai/')
     }
 }
 
