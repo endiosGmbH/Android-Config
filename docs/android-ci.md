@@ -74,6 +74,8 @@ androidPRVerify(lintTask: 'lintDebug', unitTestTask: 'testDebugUnitTest',
 - The `UI flows` stage runs `:<module>:ciDeviceDebugAndroidTest` on the module's Gradle-managed
   device `ciDevice` (defined in the widget's own `build.gradle`), publishes the JUnit results and
   archives `hub/<folder>/flows/**`: the flow JSON, the screenshots and `index.json`.
+- A failed test's `FAILED-<TestClass>.<method>.png` goes to `hub/<folder>/failures/`. `index.json` then
+  lists them under the optional key `failures`, relative to `flows/` (`"../failures/<name>"`).
 - **When:** only in the `develop` job: after each merge, and every night (cron `H H(0-5) * * *`).
   Never on PRs, so PRs into develop, release and master take as long as before. The nightly
   catches Foundation and library bumps that reach widgets through `version.gradle` without a
