@@ -1,0 +1,65 @@
+// Moves version.foundation on develop to the newest Foundation-Android release (ENB-1703).
+// Foundation's publish on develop picks its own version and creates the GitHub Release only after
+// the upload succeeded, so nobody opens an Android-Config PR for a Foundation change any more.
+//
+// INERT until somebody creates the multibranch job that points at this file. Run it once by hand
+// with DRY_RUN first. The cron runs on develop only.
+pipeline {
+    agent { label 'chores' }
+
+    options {
+        disableConcurrentBuilds()
+        skipDefaultCheckout()
+        timeout(time: 5, unit: 'MINUTES')
+        buildDiscarder(logRotator(daysToKeepStr: '7', numToKeepStr: '300'))
+    }
+
+    triggers {
+        cron(env.BRANCH_NAME == 'develop' ? 'H/10 * * * *' : '')
+    }
+
+    parameters {
+        booleanParam(
+                name: 'DRY_RUN',
+                defaultValue: false,
+                description: 'Print the bump that would be committed, without committing it.'
+        )
+    }
+
+    stages {
+        stage('Validate trigger') {
+            steps {
+                script {
+                    // Creating the multibranch job indexes every branch and builds it. Only the
+                    // develop timer or a person may run it.
+                    def allowed = [
+                            'hudson.triggers.TimerTrigger$TimerTriggerCause',
+                            'hudson.model.Cause$UserIdCause',
+                            'org.jenkinsci.plugins.workflow.cps.replay.ReplayCause'
+                    ]
+                    def names = currentBuild.getBuildCauses().collect { it._class ?: it.toString() }
+                    if (env.BRANCH_NAME == 'develop' && names.any { allowed.contains(it) }) {
+                        env.SKIP_PIPELINE = 'false'
+                    } else {
+                        currentBuild.displayName = 'Skipped (not develop, or not a timer or a person)'
+                        currentBuild.result = 'NOT_BUILT'
+                        env.SKIP_PIPELINE = 'true'
+                    }
+                }
+            }
+        }
+
+        stage('Bump version.foundation') {
+            when { expression { env.SKIP_PIPELINE != 'true' } }
+            steps {
+                checkout scm
+                sh 'python3 -I tooling/foundation-bump/test_foundation_bump.py'
+                withCredentials([string(credentialsId: 'GITHUB_TOKEN_ENDIOSONEGITHUB', variable: 'GH_TOKEN')]) {
+                    withEnv(["DRY_RUN=${params.DRY_RUN}"]) {
+                        sh 'python3 -I tooling/foundation-bump/foundation_bump.py'
+                    }
+                }
+            }
+        }
+    }
+}
