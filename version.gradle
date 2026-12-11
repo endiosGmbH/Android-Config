@@ -10,7 +10,7 @@ def version = [:]
 // androidx
 version.androidx_annotation = "1.1.0"
 version.androidx_appcompat = "1.6.1"
-version.androidx_browser = "1.2.0"
+version.androidx_browser = "1.8.0"
 version.androidx_constraint_layout = "2.1.4"
 version.androidx_arch_core = "2.1.0"
 version.androidx_core = "1.8.0"
