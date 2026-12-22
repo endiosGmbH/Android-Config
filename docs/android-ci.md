@@ -80,17 +80,22 @@ androidPRVerify(lintTask: 'lintDebug', unitTestTask: 'testDebugUnitTest',
   widget change.
 - **Non-blocking for now:** a failing flow turns the stage red and the build result stays.
 - **Widgetizer** reads
-  `job/endios-android-pr-verify/job/<repo>/job/develop/lastCompletedBuild/artifact/hub/<folder>/flows/`.
+  `job/endios-android-develop/job/<repo>/job/develop/lastCompletedBuild/artifact/hub/<folder>/flows/`.
   Only the last 3 builds keep their artifacts.
 - **Branch builds** (no PR) skip the secret scan, ktlint and detekt, which check only what a PR adds.
 
-**Needs the `develop` job.** The org folder discovers PRs only, so there is no `develop` job to
-build or to schedule. On `endios-android-pr-verify` → *Configure* → *Behaviors*, add:
+**The `develop` jobs live in their own org folder, `endios-android-develop`.** It is a copy of
+`endios-android-pr-verify` with these *Behaviors*:
 
-- *Discover branches* → *Only branches that are not also filed as PRs*.
+- *Discover branches* → *All branches*.
 - *Filter by name (with wildcards)* → Include `develop`.
+- **No** *Discover pull requests*.
 
-A merge to `develop` then builds that job once, and the nightly cron starts after its first build.
+Do not add branch discovery to `endios-android-pr-verify` instead. *Filter by name* also filters
+PRs, by their target branch, so an Include of `develop` there would stop the checks on PRs into
+release, master and feature branches.
+
+A merge to `develop` builds that job once, and the nightly cron starts after its first build.
 
 ## Jenkins setup (one-time, infra)
 
@@ -111,8 +116,8 @@ For each repo (endiosOneApp done; widgets + Foundation to follow):
 3. **Create a Multibranch Pipeline job** pointed at `Jenkinsfile.prverify`. Branch-source
    **Behaviors — exactly one:**
    - ✅ *Discover pull requests from origin* → **"Merging the pull request with the current target branch revision"**
-   - ❌ **No** *Discover branches*, except `develop` for the UI flows (see "UI flows"). Any other
-     branch builds on every push and duplicates the PR builds.
+   - ❌ **No** *Discover branches*: a branch builds on every push and duplicates the PR builds.
+     The `develop` jobs for the UI flows live in `endios-android-develop` (see "UI flows").
    - ❌ **No** *Discover pull requests from forks* (we take no external forks; its "head" strategy adds a `pr-head` status)
    - This yields a single status context: **`continuous-integration/jenkins/pr-merge`**.
 4. **Webhook** — repo → Settings → Webhooks: URL `https://bouncer.jenkins.endios.one/github-webhook/`,
