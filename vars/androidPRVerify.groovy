@@ -28,6 +28,7 @@
  *     lintTask     : 'lintDevelopDebug',
  *     unitTestTask : 'testDevelopDebugUnitTest',
  *     agentLabel   : 'android',
+ *     checksLabel  : 'chores',
  *     uiFlows      : [:],
  *   )
  *
@@ -63,6 +64,7 @@ def call(Map config = [:]) {
         lintTask     : 'lintDevelopDebug',
         unitTestTask : 'testDevelopDebugUnitTest',
         agentLabel   : 'android',
+        checksLabel  : 'chores',
         uiFlows      : [:],
     ] + config
 
@@ -71,9 +73,14 @@ def call(Map config = [:]) {
     // Each test module gets up to 40 minutes on the device.
     int timeoutMinutes = 45 + (runsUiFlows ? 40 * cfg.uiFlows.size() : 0)
     String nightly = runsUiFlows ? 'H H(0-5) * * *' : ''
+    // Only the UI flows need an emulator, so only those builds take one of the few `android`
+    // executors. Every other build (all PRs) runs its checks on `chores`, which keeps the android
+    // executors free for Maestro shards and UI tests (ENB-1970). `chores` is the same Mac as
+    // Android Worker 2, with the same SDK and JDK.
+    String nodeLabel = runsUiFlows ? cfg.agentLabel : cfg.checksLabel
 
     pipeline {
-        agent { label cfg.agentLabel }
+        agent { label nodeLabel }
 
         options {
             skipDefaultCheckout()
