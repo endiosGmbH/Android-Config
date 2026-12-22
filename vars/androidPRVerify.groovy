@@ -39,13 +39,15 @@
  *     Gradle-managed device `ciDevice`, publishes the JUnit results and archives the
  *     flow JSON and screenshots as `hub/<folder>/flows/**` (resources/eo-ui-flows-collect.sh).
  *     Widgetizer reads them from the `develop` branch job's last completed build.
- *   - It runs only on `develop` builds, never on PRs: after each merge, and every night (cron),
- *     so a Foundation or
- *     Android-Config change that reaches widgets through version.gradle shows up next morning.
+ *   - It runs only on `develop` builds, never on PRs: after each merge, and once a week
+ *     (Saturday morning, cron), so a Foundation or Android-Config change that reaches widgets
+ *     through version.gradle shows up within a week. Weekly, not nightly: the UI flows
+ *     emulators share the `android` agents with the Maestro nightly, and running both at
+ *     once dropped Maestro's emulator connection (gRPC UNAVAILABLE).
  *     PRs into develop, release and master keep their current duration.
  *   - Non-blocking for now: a failing flow turns the stage red, the build result stays.
  *
- * Branch builds (no PR, e.g. the nightly `develop` build) skip the secret scan, ktlint
+ * Branch builds (no PR, e.g. the weekly `develop` build) skip the secret scan, ktlint
  * and detekt: those check only what a PR adds. Lint and unit tests still run.
  * The org folder must discover the `develop` branch for this (docs/android-ci.md).
  *
@@ -68,11 +70,12 @@ def call(Map config = [:]) {
         uiFlows      : [:],
     ] + config
 
-    // UI flows run only in the base branch's own job (after a merge and nightly), never on PRs.
+    // UI flows run only in the base branch's own job (after a merge and weekly), never on PRs.
     boolean runsUiFlows = cfg.uiFlows && !env.CHANGE_ID && env.BRANCH_NAME == cfg.baseBranch
     // Each test module gets up to 40 minutes on the device.
     int timeoutMinutes = 45 + (runsUiFlows ? 40 * cfg.uiFlows.size() : 0)
-    String nightly = runsUiFlows ? 'H H(0-5) * * *' : ''
+    // Saturday 8-11, after the Maestro nightly (from 2 am, up to 2 h) has ended: their emulators never overlap.
+    String weekly = runsUiFlows ? 'H H(8-11) * * 6' : ''
     // Only the UI flows need an emulator, so only those builds take one of the few `android`
     // executors. Every other build (all PRs) runs its checks on `chores`, which keeps the android
     // executors free for Maestro shards and UI tests (ENB-1970). `chores` is the same Mac as
@@ -91,7 +94,7 @@ def call(Map config = [:]) {
         }
 
         triggers {
-            cron(nightly)
+            cron(weekly)
         }
 
         environment {
