@@ -74,10 +74,12 @@ androidPRVerify(lintTask: 'lintDebug', unitTestTask: 'testDebugUnitTest',
 - The `UI flows` stage runs `:<module>:ciDeviceDebugAndroidTest` on the module's Gradle-managed
   device `ciDevice` (defined in the widget's own `build.gradle`), publishes the JUnit results and
   archives `hub/<folder>/flows/**`: the flow JSON, the screenshots and `index.json`.
-- **When:** only in the `develop` job: after each merge, and every night (cron `H H(0-5) * * *`).
-  Never on PRs, so PRs into develop, release and master take as long as before. The nightly
-  catches Foundation and library bumps that reach widgets through `version.gradle` without a
-  widget change.
+- **When:** only in the `develop` job: after each merge, and once a week on Saturday morning
+  (cron `H H(8-11) * * 6`, after the Maestro nightly has ended). Never on PRs, so PRs into
+  develop, release and master take as long as before. The weekly run catches Foundation and library bumps that reach widgets through
+  `version.gradle` without a widget change. It is weekly, not nightly, because the UI flows
+  emulators share the `android` agents with the Maestro nightly: running both at once dropped
+  Maestro's emulator connection (`io.grpc.StatusRuntimeException: UNAVAILABLE`).
 - **Non-blocking for now:** a failing flow turns the stage red and the build result stays.
 - **Widgetizer** reads
   `job/endios-android-pr-verify/job/<repo>/job/develop/lastCompletedBuild/artifact/hub/<folder>/flows/`.
@@ -90,7 +92,7 @@ build or to schedule. On `endios-android-pr-verify` → *Configure* → *Behavio
 - *Discover branches* → *Only branches that are not also filed as PRs*.
 - *Filter by name (with wildcards)* → Include `develop`.
 
-A merge to `develop` then builds that job once, and the nightly cron starts after its first build.
+A merge to `develop` then builds that job once, and the weekly cron starts after its first build.
 
 ## Jenkins setup (one-time, infra)
 
