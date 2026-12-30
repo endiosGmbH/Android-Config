@@ -1,5 +1,13 @@
 #!/usr/bin/env groovy
 
+/** How long one UI flows run of a module may take before it counts as hung. */
+@groovy.transform.Field
+final int UI_FLOWS_ATTEMPT_MINUTES = 20
+
+/** Runs per module: the first, plus one more after a hang. */
+@groovy.transform.Field
+final int UI_FLOWS_ATTEMPTS = 2
+
 /**
  * Shared PR-verify pipeline for endios Android repos.
  *
@@ -72,8 +80,8 @@ def call(Map config = [:]) {
 
     // UI flows run only in the base branch's own job (after a merge and weekly), never on PRs.
     boolean runsUiFlows = cfg.uiFlows && !env.CHANGE_ID && env.BRANCH_NAME == cfg.baseBranch
-    // Each test module gets up to 40 minutes on the device.
-    int timeoutMinutes = 45 + (runsUiFlows ? 40 * cfg.uiFlows.size() : 0)
+    // Each test module gets up to UI_FLOWS_ATTEMPTS runs of UI_FLOWS_ATTEMPT_MINUTES on the device.
+    int timeoutMinutes = 45 + (runsUiFlows ? UI_FLOWS_ATTEMPTS * UI_FLOWS_ATTEMPT_MINUTES * cfg.uiFlows.size() : 0)
     // Saturday 8-11, after the Maestro nightly (from 2 am, up to 2 h) has ended: their emulators never overlap.
     String weekly = runsUiFlows ? 'H H(8-11) * * 6' : ''
     // Only the UI flows need an emulator, so only those builds take one of the few `android`
@@ -288,10 +296,15 @@ EOF
  * Runs each UI test module on its Gradle-managed device `ciDevice` and archives the
  * flows for the Widgetizer testing hub as `hub/<folder>/flows/**`. A failing module
  * does not stop the next one; the step fails at the end if any module failed.
+ *
+ * A run that is still going after UI_FLOWS_ATTEMPT_MINUTES is taken as a hung emulator
+ * (a normal run takes 3 to 15 minutes): it is stopped and run once more. A run that ends
+ * with failing tests is not repeated. The Gradle output of each stopped or failed run is
+ * archived as `ui-flows-logs/<folder>-<attempt>.log`.
  */
 void runUiFlows(Map modules) {
     writeFile file: '.eo-ui-flows-collect.sh', text: libraryResource('eo-ui-flows-collect.sh')
-    sh 'rm -rf hub'
+    sh 'rm -rf hub ui-flows-logs'
     List<String> failed = []
     // Iterate a sorted key list, not the map: CPS breaks Map.sort(Closure) and map iteration.
     List<String> names = sortedKeys(modules)
@@ -300,19 +313,41 @@ void runUiFlows(Map modules) {
         String output = "${module}/build/outputs/managed_device_android_test_additional_output/debug/ciDevice"
         stage(folder) {
             int rc = 1
-            try {
-                timeout(time: 40, unit: 'MINUTES') {
-                    rc = sh(returnStatus: true, script: """
-                      ./gradlew --stacktrace ':${module}:ciDeviceDebugAndroidTest' \\
-                        -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect
-                    """)
+            for (int attempt = 1; attempt <= UI_FLOWS_ATTEMPTS; attempt++) {
+                String log = "ui-flows-logs/${folder}-${attempt}.log"
+                // A stopped run leaves partial outputs; the next run starts from none.
+                sh "rm -rf '${output}' && mkdir -p ui-flows-logs"
+                boolean hung = false
+                try {
+                    timeout(time: UI_FLOWS_ATTEMPT_MINUTES, unit: 'MINUTES') {
+                        // --no-daemon: Gradle and the emulator it starts belong to this step, so a
+                        // stopped run takes its emulator with it instead of leaving it in a daemon.
+                        rc = sh(returnStatus: true, script: """
+                          ./gradlew --no-daemon --info --stacktrace ':${module}:ciDeviceDebugAndroidTest' \\
+                            -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect \\
+                            -Pandroid.experimental.testOptions.managedDevices.emulator.showKernelLogging=true \\
+                            > '${log}' 2>&1
+                        """)
+                    }
+                } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException e) {
+                    // Only this run's time limit is caught. A user abort or the build timeout still stops the build.
+                    if (!exceededTimeout(e)) {
+                        throw e
+                    }
+                    hung = true
+                    rc = 1
                 }
-            } catch (org.jenkinsci.plugins.workflow.steps.FlowInterruptedException e) {
-                // Only this module's time limit is caught. A user abort or the build timeout still stops the build.
-                if (!exceededTimeout(e)) {
-                    throw e
+                // The full output is in the log; the console gets its end.
+                sh(returnStatus: true, script: "tail -n 80 '${log}'")
+                if (rc == 0) {
+                    sh "rm -f '${log}'"
                 }
-                echo "UI flows: ${module} hit the 40-minute limit, continuing with the next module"
+                if (!hung) {
+                    break
+                }
+                echo(attempt < UI_FLOWS_ATTEMPTS
+                    ? "UI flows: ${module} still running after ${UI_FLOWS_ATTEMPT_MINUTES} minutes, running it once more"
+                    : "UI flows: ${module} still running after ${UI_FLOWS_ATTEMPT_MINUTES} minutes again, continuing with the next module")
             }
             junit testResults: "${module}/build/outputs/androidTest-results/managedDevice/debug/ciDevice/*.xml",
                 allowEmptyResults: true, skipMarkingBuildUnstable: true
@@ -322,7 +357,7 @@ void runUiFlows(Map modules) {
             }
         }
     }
-    archiveArtifacts artifacts: 'hub/**', allowEmptyArchive: true
+    archiveArtifacts artifacts: 'hub/**, ui-flows-logs/**', allowEmptyArchive: true
     if (failed) {
         error("UI flows failed for: ${failed.join(', ')}")
     }

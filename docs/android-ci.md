@@ -81,6 +81,11 @@ androidPRVerify(lintTask: 'lintDebug', unitTestTask: 'testDebugUnitTest',
   emulators share the `android` agents with the Maestro nightly: running both at once dropped
   Maestro's emulator connection (`io.grpc.StatusRuntimeException: UNAVAILABLE`).
 - **Non-blocking for now:** a failing flow turns the stage red and the build result stays.
+- **Hung emulator:** a module's run that is still going after 20 minutes (a normal run takes 3 to 15)
+  is stopped and run once more, so one hang no longer loses the screenshots. A run that ends with
+  failing tests is not repeated. Gradle runs with `--no-daemon`, so a stopped run takes its emulator with it.
+- **Logs:** the Gradle output (`--info`, with the emulator's kernel log) of each stopped or failed run
+  is archived as `ui-flows-logs/<folder>-<attempt>.log`; the console shows its last 80 lines.
 - **Widgetizer** reads
   `job/endios-android-pr-verify/job/<repo>/job/develop/lastCompletedBuild/artifact/hub/<folder>/flows/`.
   Only the last 3 builds keep their artifacts.
